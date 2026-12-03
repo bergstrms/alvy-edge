@@ -1,0 +1,15 @@
+// Alvy Edge: Worker för Cloudflare. Genereras av scripts/build-edge-template.mjs i Alvy.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "alvy-edge",
+  "main": "src/index.js",
+  "compatibility_date": "2026-07-01",
+  "workers_dev": true,
+  // Fylls i när ni installerar. Värdena finns i ert Alvy-konto under Kom igång → Installera Alvy på er sajt → Cloudflare.
+  "vars": {
+    // Er domän, till exempel exempelbolag.se (utan https://).
+    "ALVY_DOMAIN": "",
+    // Adressen där Edge hämtar era godkända rättningar och företagsuppgifter. Börjar med https://alvy.se/api/public?op=edge-config&k=
+    "ALVY_CONFIG_URL": ""
+  }
+}

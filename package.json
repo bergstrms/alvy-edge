@@ -1,0 +1,23 @@
+{
+  "name": "alvy-edge",
+  "version": "8.0.0",
+  "private": true,
+  "description": "Alvy Edge: rättar säkerhetsheaders, security.txt, llms.txt, robots.txt och det ni har godkänt i Alvy, utan att sajten ändras.",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "ALVY_DOMAIN": {
+        "description": "Er domän, till exempel exempelbolag.se (utan https://). Finns i Alvy under Kom igång → Cloudflare."
+      },
+      "ALVY_CONFIG_URL": {
+        "description": "Adressen till era rättningar från Alvy. Kopiera den från Alvy under Kom igång → Cloudflare."
+      }
+    }
+  }
+}
