@@ -41,7 +41,7 @@ let CONFIG_URL = null
 // Godkända rättningar från ert Alvy-konto. Hämtas med nyckeln ovan, högst varannan minut, och innehåller
 // bara sådant som syns på sajten. Ingen besöksdata skickas till Alvy. Svarar Alvy inte visas sajten som
 // vanligt, med de fasta rättningarna ovan.
-const EDGE_VERSION = '8'
+const EDGE_VERSION = '9'
 let CACHE = { at: 0, cfg: null }
 // Hur sajtens sida för "finns inte" ser ut. Appar byggda som en enda sida (React, Lovable, v0 m.fl.) svarar 200 med
 // samma sida på alla adresser. Då räknas en adress som saknad om svaret är just den sidan. Kontrolleras en gång i timmen.
@@ -170,13 +170,15 @@ function rewriter(cfg, path, origin, extra) {
   const pp = cfg && cfg.policyPages && cfg.policyPages[path]
   if (pp && policy) {
     let done = false
+    // Texten visas bara på sidor med samma språk som policyn (lang i Alvys HTML): engelska sajter får den engelska versionen.
+    const polEn = /^\s*<[^>]*\slang="en"/.test(policy)
     if (pp.sel) rw.on(pp.sel, { element(e) {
-      if (done || L.en) return
+      if (done || L.en !== polEn) return
       done = true
       if (pp.mode === 'replace') e.setInnerContent(policy, { html: true })
       else e.append(policy, { html: true })
     } })
-    if (pp.mode !== 'replace') bodyEnd.push((end) => { if (!done && !L.en) { done = true; end.before('<div style="max-width:44rem;margin:32px auto;padding:0 20px">' + policy + '</div>', { html: true }) } })
+    if (pp.mode !== 'replace') bodyEnd.push((end) => { if (!done && L.en === polEn) { done = true; end.before('<div style="max-width:44rem;margin:32px auto;padding:0 20px">' + policy + '</div>', { html: true }) } })
   }
 
   // Förkryssade rutor för nyhetsbrev och marknadsföring: avmarkeras redan i HTML, och i skriptet nedan för rutor som byggs med JavaScript.
