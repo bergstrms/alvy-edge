@@ -39,4 +39,4 @@ Ta bort routen så är sajten exakt som innan. Ta sedan bort Workern om ni vill.
 
 ---
 
-Version 9. Filen src/index.js genereras från Alvys kod och ska inte ändras för hand.
+Version 10. Filen src/index.js genereras från Alvys kod och ska inte ändras för hand.

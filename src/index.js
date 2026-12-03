@@ -5,7 +5,7 @@
 // Ta bort routen när ni vill: sajten fungerar som innan. Se https://alvy.se/metod
 
 const ADD_HEADERS = {
-  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+  "Strict-Transport-Security": "max-age=31536000",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "SAMEORIGIN",
   "Referrer-Policy": "strict-origin-when-cross-origin",
@@ -41,8 +41,8 @@ let CONFIG_URL = null
 // Godkända rättningar från ert Alvy-konto. Hämtas med nyckeln ovan, högst varannan minut, och innehåller
 // bara sådant som syns på sajten. Ingen besöksdata skickas till Alvy. Svarar Alvy inte visas sajten som
 // vanligt, med de fasta rättningarna ovan.
-const EDGE_VERSION = '9'
-let CACHE = { at: 0, cfg: null }
+const EDGE_VERSION = '10'
+let CACHE = { at: 0, cfg: null, p: null }
 // Hur sajtens sida för "finns inte" ser ut. Appar byggda som en enda sida (React, Lovable, v0 m.fl.) svarar 200 med
 // samma sida på alla adresser. Då räknas en adress som saknad om svaret är just den sidan. Kontrolleras en gång i timmen.
 let FALLBACK = { at: 0, sig: null }
@@ -63,13 +63,26 @@ async function approved(preview) {
     try { const r = await fetch(CONFIG_URL + '&preview=' + encodeURIComponent(preview.k) + '&mode=' + preview.mode, { signal: AbortSignal.timeout(3000) }); if (r.ok) { const c = await r.json(); if (c && c.v === 1) return c } } catch (e) { /* visa sajten som vanligt */ }
     return null
   }
-  if (Date.now() - CACHE.at < 120000) return CACHE.cfg
-  CACHE.at = Date.now()
-  try {
-    const r = await fetch(CONFIG_URL, { signal: AbortSignal.timeout(1500), cf: { cacheTtl: 60, cacheEverything: true } })
-    if (r.ok) { const c = await r.json(); CACHE.cfg = c && c.v === 1 ? c : null }
-  } catch (e) { /* Alvy svarar inte: sajten visas utan rättningarna */ }
-  return CACHE.cfg
+  if (CACHE.at && Date.now() - CACHE.at < 120000) return CACHE.cfg
+  // Bara en hämtning åt gången. Anrop som kommer under tiden väntar på samma svar i stället för att få inga rättningar.
+  if (CACHE.p) return CACHE.p
+  CACHE.p = (async () => {
+    // Senast fungerande konfiguration sparas i Cloudflares cache. Svarar inte Alvy används den, så att till exempel
+    // spärren för spårning före samtycke fortsätter fungera.
+    const store = typeof caches !== 'undefined' && caches.default ? caches.default : null
+    const key = 'https://alvy-edge.invalid/senaste-konfiguration'
+    try {
+      const r = await fetch(CONFIG_URL, { signal: AbortSignal.timeout(1500), cf: { cacheTtl: 60, cacheEverything: true } })
+      if (!r.ok) throw new Error('status ' + r.status)
+      const c = await r.json()
+      CACHE.cfg = c && c.v === 1 ? c : null
+      if (store && CACHE.cfg) await store.put(key, new Response(JSON.stringify(CACHE.cfg), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=604800' } })).catch(() => {})
+    } catch (e) {
+      if (!CACHE.cfg && store) { try { const hit = await store.match(key); if (hit) CACHE.cfg = await hit.json() } catch (e2) { /* ingen sparad */ } }
+    } finally { CACHE.at = Date.now(); CACHE.p = null }
+    return CACHE.cfg
+  })()
+  return CACHE.p
 }
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -148,6 +161,11 @@ function rewriter(cfg, path, origin, extra) {
     rw.on('iframe[src]', { element(e) {
       const s = e.getAttribute('src'); const m = (c.embeds || []).find((x) => hostIn(s, x.hosts))
       if (m) { e.setAttribute('data-alvy-src', s); e.setAttribute('data-alvy', m.cat); e.removeAttribute('src') }
+    } })
+    // Inbäddningar som laddas senare av ett tillägg för lazy loading (data-src) väntar också på samtycke.
+    rw.on('iframe[data-src], iframe[data-lazy-src]', { element(e) {
+      const a = e.getAttribute('data-src') ? 'data-src' : 'data-lazy-src'; const s = e.getAttribute(a); const m = (c.embeds || []).find((x) => hostIn(s, x.hosts))
+      if (m) { e.setAttribute('data-alvy-src', s); e.setAttribute('data-alvy', m.cat); e.removeAttribute(a) }
     } })
   }
 
@@ -267,8 +285,7 @@ function staged(cfg, req) {
 
 const text = (body, status) => new Response(body, { status: status || 200, headers: { 'content-type': 'text/plain; charset=utf-8', 'x-alvy-edge': EDGE_VERSION } })
 
-const ALVY_EDGE = {
-  async fetch(incoming, originFetch) {
+async function handle(incoming, originFetch) {
     // Cloudflare skickar env som andra argument. Bara Vercel- och Netlify-adaptrarna skickar en funktion.
     const ORIGIN = typeof originFetch === 'function' ? originFetch : ((r) => fetch(r))
     const url = new URL(incoming.url)
@@ -290,12 +307,17 @@ const ALVY_EDGE = {
     }
     // Känsliga filer som inte ska gå att läsa (till exempel .git och .env) svarar som om de inte fanns.
     const bl = cfg && cfg.block
-    if (bl && ((bl.paths || []).some((b) => path === b || path.indexOf(b + '/') === 0 || path.indexOf(b + '.') === 0) || (bl.author && /^[0-9]+$/.test(url.searchParams.get('author') || '')))) return new Response('Sidan finns inte.\n', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-alvy-edge': EDGE_VERSION } })
+    // Adressen jämförs avkodad, med enkla snedstreck och små bokstäver, så att /%2Eenv eller //.env inte slinker igenom.
+    let np = path; try { np = decodeURIComponent(path) } catch (e) { /* behåll som den är */ }
+    np = np.replace(/\/{2,}/g, '/').toLowerCase()
+    const rr = '/wp-json' + ('/' + (url.searchParams.get('rest_route') || '')).replace(/\/{2,}/g, '/').toLowerCase()
+    const hit = (p) => (bl.paths || []).some((b) => { b = b.toLowerCase(); return p === b || p.indexOf(b + '/') === 0 || p.indexOf(b + '.') === 0 })
+    if (bl && (hit(np) || (url.searchParams.has('rest_route') && hit(rr)) || (bl.author && /^[0-9]+$/.test(url.searchParams.get('author') || '')))) return new Response('Sidan finns inte.\n', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-alvy-edge': EDGE_VERSION } })
     // AI-tjänster som tränar modeller stoppas om ni har valt det. robots.txt är bara en uppmaning.
     const ua = (incoming.headers.get('user-agent') || '').toLowerCase()
     if (cfg && cfg.aibots && cfg.aibots.some((b) => ua.includes(b.toLowerCase()))) return text('AI-träning är inte tillåten på den här webbplatsen.\n', 403)
     // Brutna länkar skickas vidare dit ni har valt.
-    if (cfg && cfg.redirects && cfg.redirects[path]) return new Response(null, { status: 301, headers: { location: cfg.redirects[path], 'x-alvy-edge': EDGE_VERSION } })
+    if (cfg && cfg.redirects && cfg.redirects[path]) { let loc = cfg.redirects[path]; try { loc = encodeURI(decodeURI(loc)) } catch (e) { loc = encodeURI(loc) } return new Response(null, { status: 301, headers: { location: loc, 'x-alvy-edge': EDGE_VERSION } }) }
 
     if (SECURITY_TXT && url.pathname === '/.well-known/security.txt') return text(SECURITY_TXT)
     if (LLMS_TXT && url.pathname === '/llms.txt') {
@@ -347,11 +369,12 @@ const ALVY_EDGE = {
     }
     if (cfg && cfg.harden) {
       for (const h of cfg.harden.strip || []) out.headers.delete(h)
-      // Cookies får Secure och SameSite=Lax om de saknas. HttpOnly läggs inte till, eftersom det kan stoppa sajtens egna skript.
+      // Cookies får Secure om de saknas, bara över https. SameSite och HttpOnly läggs inte till: SameSite=Lax kan stoppa
+      // inloggningen efter kortbetalning (3-D Secure, Klarna), och HttpOnly kan stoppa sajtens egna skript.
       const list = cfg.harden.cookies && out.headers.getSetCookie ? out.headers.getSetCookie() : []
       if (list.length) {
         out.headers.delete('set-cookie')
-        for (let ck of list) { if (!/;\s*secure/i.test(ck)) ck += '; Secure'; if (!/;\s*samesite=/i.test(ck)) ck += '; SameSite=Lax'; out.headers.append('set-cookie', ck) }
+        for (let ck of list) { if (url.protocol === 'https:' && !/;\s*secure/i.test(ck)) ck += '; Secure'; out.headers.append('set-cookie', ck) }
       }
     }
     // CSP i två steg: först bara rapportering för var tjugonde sidvisning, så att Alvy ser vad sajten laddar.
@@ -380,6 +403,17 @@ const ALVY_EDGE = {
       } catch (e) { /* sidan visas som den är */ }
     }
     return rewriter(cfg, path, test ? SITE : url.origin, { policy: policy, href: (test ? SITE : url.origin) + url.pathname }).transform(out)
+}
+
+const ALVY_EDGE = {
+  async fetch(incoming, originFetch) {
+    try { return await handle(incoming, originFetch) }
+    catch (e) {
+      // Ett fel i Alvy får aldrig ta ner sajten: då visas sajten som den är, utan rättningar.
+      const ORIGIN = typeof originFetch === 'function' ? originFetch : ((r) => fetch(r))
+      if (!incoming.bodyUsed) return ORIGIN(incoming)
+      return new Response('Tillfälligt fel. Ladda om sidan.', { status: 502, headers: { 'x-alvy-edge': EDGE_VERSION + '; error' } })
+    }
   },
 }
 

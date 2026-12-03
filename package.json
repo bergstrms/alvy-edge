@@ -1,6 +1,6 @@
 {
   "name": "alvy-edge",
-  "version": "9.0.0",
+  "version": "10.0.0",
   "private": true,
   "description": "Alvy Edge: rättar säkerhetsheaders, security.txt, llms.txt, robots.txt och det ni har godkänt i Alvy, utan att sajten ändras.",
   "scripts": {
