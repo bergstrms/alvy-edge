@@ -23,7 +23,7 @@ Svarar Alvy inte visas sajten som vanligt.
 3. Fyll i två värden. Ni hittar båda med kopieringsknappar i Alvy:
    - **ALVY_DOMAIN**: er domän, till exempel exempelbolag.se.
    - **ALVY_CONFIG_URL**: adressen till era rättningar, som börjar med https://alvy.se/api/public?op=edge-config&k=
-4. Klicka på Create and deploy (eller Deploy).
+4. Klicka på Deploy.
 5. Testa på Workerns egen adress (den slutar på workers.dev). Där ser ni er sajt med rättningarna. Er riktiga sajt påverkas inte än.
 6. När ni är nöjda: i Workern, Settings → Domains & Routes → Add → Route: `er-domän.se/*` och samma med www. Välj Fail open, så visas sajten som vanligt om Workern skulle få fel. Domänen behöver gå via Cloudflare (orange moln).
 7. Klicka på Skanna nu i Alvy.
